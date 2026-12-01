@@ -57,6 +57,7 @@ static const RolandDeviceInfo kSupportedDevices[] = {
     { "Roland Juno-Gi",          0x0123, 1, {{ "Juno-Gi", 0 }} },
     { "Roland Jupiter-80",       0x013A, 1, {{ "Jupiter-80", 0 }} },
     { "Roland Jupiter-50",       0x0154, 1, {{ "Jupiter-50", 0 }} },
+    { "Roland A-88",             0x0156, 1, {{ "A-88 MIDI", 0 }} },
     { "Roland INTEGRA-7",        0x015B, 1, {{ "INTEGRA-7", 0 }} },
     { "Roland FA-06/07/08",         0x0174, 2, {{ "FA-06/07/08", 0 }, { "FA-06/07/08 DAW CTRL", 1 }} },
     { "Roland JD-Xi",            0x01A1, 1, {{ "JD-Xi", 0 }} },
