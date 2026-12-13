@@ -49,7 +49,7 @@ All devices use USB Vendor ID `0x0582` (Roland).
 | Fantom‑G | `0x00DE` | 1 | |
 | Juno‑Di / Stage / XPS‑10 | `0x00F8` | 1 | |
 | VS‑700C | `0x00FC` | 1 | |
-| GAIA SH‑01 | `0x0111` | 1 | <sub>Audio driver must be in place.*</sub> |
+| GAIA SH‑01 | `0x0111` | 1 | <sub>MIDI only. For audio, also install Roland's GAIA driver</sub> |
 | SD-50 | `0x0114` | 1 | <sub>Composite (Audio+MIDI) — driver claims only MIDI interface</sub> |
 | Lucina AX‑09 | `0x011C` | 1 | |
 | Juno‑Gi | `0x0123` | 1 | |
@@ -62,7 +62,7 @@ All devices use USB Vendor ID `0x0582` (Roland).
 | UM‑ONE | `0x012A` | 1 | |
 | QUAD‑CAPTURE | `0x012F` | 1 | <sub>Composite (Audio+MIDI) — driver claims only MIDI interface</sub> |
 
-\* Requires Roland's audio driver for the synth to be installed. It claims the audio interfaces first, leaving the MIDI interface to this driver. Without it, this driver lands on an interface with no usable pipes (on the GAIA SH‑01 the synth firmware then freezes).
+\* Requires Roland's audio driver for the synth to be installed. It claims the audio interfaces first, leaving the MIDI interface to this driver.
 
 ## Building and Installing
 
