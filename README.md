@@ -2,13 +2,13 @@
 
 > MultiRolandDriver is an independent project and is not affiliated with, sponsored by, or endorsed by Roland Corporation.
 
-Open-source CoreMIDI driver plugin for macOS that replaces Roland's broken legacy drivers. Supports 32 Roland/Edirol USB devices as a universal binary (arm64 + x86_64).
+Open-source CoreMIDI driver plugin for macOS that replaces Roland's broken legacy drivers. Supports 39 Roland, Edirol and BOSS USB devices as a universal binary (arm64 + x86_64).
 
 ## About
 
 This driver provides modern macOS (Apple Silicon) support for a wide range of legacy synthesizers. It was developed to ensure continued interoperability and preservation of hardware instruments that are no longer supported by their original manufacturer.
 
-**Technical Implementation:** This driver contains no code, binaries, or firmware from Roland Corporation. It is a 100% original implementation written from scratch, based entirely on public USB-MIDI specifications and observation of hardware communication protocols. No kernel extension or DriverKit extension is required — the driver is a standard CoreMIDI plugin. The pre-built installer deploys system-wide and requires an administrator password. Building from source installs per-user with no elevated privileges. A single universal binary covers all 34 supported devices.
+**Technical Implementation:** This driver contains no code, binaries, or firmware from Roland Corporation. It is a 100% original implementation written from scratch, based entirely on public USB-MIDI specifications and observation of hardware communication protocols. No kernel extension or DriverKit extension is required — the driver is a standard CoreMIDI plugin. The pre-built installer deploys system-wide and requires an administrator password. Building from source installs per-user with no elevated privileges. A single universal binary covers all 39 supported devices.
 
 **Purpose:** This is a non-commercial project dedicated to the synthesizer community, ensuring that classic instruments from 2002--2014 remain functional in modern studio environments.
 
@@ -44,7 +44,7 @@ All devices use USB Vendor ID `0x0582` (Roland).
 | BOSS VG‑99 | `0x00B2` | 2 | <sub>Control + MIDI. MIDI only, no audio</sub> |
 | SonicCell | `0x00C2` | 1 | <sub>Audio driver must be in place.*</sub> |
 | V‑Synth GT | `0x00C7` | 1 | |
-| BOSS GT‑10 | `0x00DA` | 1 | <sub>Advanced Driver mode required. MIDI only, no audio</sub> |
+| BOSS GT‑10 | `0x00DA` | 1 | <sub>Advanced Driver mode required. MIDI only, no audio (see the separate [GT-10 audio driver](https://github.com/lukasmalkmus/boss-gt-10-driver-macos) for Apple Silicon)</sub> |
 | BOSS GT‑10B | `0x00DC` | 1 | <sub>MIDI only, no audio</sub> |
 | Fantom‑G | `0x00DE` | 1 | |
 | Juno‑Di / Stage / XPS‑10 | `0x00F8` | 1 | |
@@ -108,7 +108,7 @@ MultiRolandDriver.plugin (CFPlugIn, MIDIDriverInterface v1 + v2)
                                Cable number in high nibble = port routing
 ```
 
-On startup, the plugin matches live USB devices (by locationID) against the persistent MIDIDevice list maintained by MIDIServer. Orphan entries from previous sessions are removed automatically.
+On startup, the plugin matches live USB devices (by model and locationID) against the persistent MIDIDevice list maintained by MIDIServer. Devices that are switched off are kept in the list and marked offline, so their settings in Audio MIDI Setup are preserved. Only duplicate or unidentifiable entries are removed.
 
 ## License
 
