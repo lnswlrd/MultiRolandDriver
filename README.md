@@ -33,6 +33,7 @@ All devices use USB Vendor ID `0x0582` (Roland).
 | SD‑20 | `0x0027` | 1 | |
 | SD‑80 | `0x0029` | 2 | |
 | XV‑2020 | `0x002D` | 1 | |
+| VariOS | `0x002F` | 3 | <sub>MIDI + External MIDI + Sync. Advanced Driver mode required</sub> |
 | Edirol PCR | `0x0033` | 3 | <sub>Advanced Driver mode required</sub> |
 | Fantom‑X | `0x006D` | 1 | |
 | G‑70 | `0x0080` | 2 | |
@@ -40,8 +41,11 @@ All devices use USB Vendor ID `0x0582` (Roland).
 | Juno‑G | `0x00A6` | 1 | |
 | MC‑808 | `0x00A9` | 1 | |
 | SH‑201 | `0x00AD` | 1 | |
+| BOSS VG‑99 | `0x00B2` | 2 | <sub>Control + MIDI. MIDI only, no audio</sub> |
 | SonicCell | `0x00C2` | 1 | <sub>Audio driver must be in place.*</sub> |
 | V‑Synth GT | `0x00C7` | 1 | |
+| BOSS GT‑10 | `0x00DA` | 1 | <sub>Advanced Driver mode required. MIDI only, no audio</sub> |
+| BOSS GT‑10B | `0x00DC` | 1 | <sub>MIDI only, no audio</sub> |
 | Fantom‑G | `0x00DE` | 1 | |
 | Juno‑Di / Stage / XPS‑10 | `0x00F8` | 1 | |
 | VS‑700C | `0x00FC` | 1 | |
@@ -51,6 +55,7 @@ All devices use USB Vendor ID `0x0582` (Roland).
 | Juno‑Gi | `0x0123` | 1 | |
 | Jupiter‑80 | `0x013A` | 1 | |
 | Jupiter‑50 | `0x0154` | 1 | |
+| A‑88 | `0x0156` | 1 | |
 | INTEGRA‑7 | `0x015B` | 1 | |
 | FA‑06/07/08 | `0x0174` | 2 | |
 | JD‑Xi | `0x01A1` | 1 | |

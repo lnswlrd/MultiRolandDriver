@@ -366,15 +366,19 @@ static void DeviceAdded(void *refCon, io_iterator_t iterator)
                 // (device was disconnected and reconnected).
                 RolandUSBDevice *existingDev = nullptr;
                 for (auto *dev : state->devices) {
-                    if (!dev->isOnline && dev->locationID == (uint64_t)locID) {
+                    if (dev->isOnline || dev->deviceInfo->productID != info->productID)
+                        continue;
+                    if (!existingDev || dev->locationID == (uint64_t)locID)
                         existingDev = dev;
-                        break;
-                    }
                 }
 
                 if (existingDev) {
                     // Reconnect existing offline device
                     existingDev->UpdateService(usbService);
+                    existingDev->locationID = locID;
+                    if (existingDev->midiDevice)
+                        MIDIObjectSetIntegerProperty(existingDev->midiDevice,
+                                                     kRolandLocationProperty, (SInt32)locID);
                     if (existingDev->Open()) {
                         CFRunLoopRef rl = state->runLoop ? state->runLoop
                                                          : CFRunLoopGetCurrent();
@@ -407,14 +411,13 @@ static void DeviceAdded(void *refCon, io_iterator_t iterator)
                         MIDIObjectSetIntegerProperty(dev->midiDevice,
                                                      kMIDIPropertyOffline, 0);
                         RegisterRemovalNotification(state, dev);
-                        state->devices.push_back(dev);
                         os_log(sLog, "Hotplug: added %{public}s (%u port(s))",
                                info->name, info->numPorts);
                     } else {
                         MIDIObjectSetIntegerProperty(dev->midiDevice,
                                                      kMIDIPropertyOffline, 1);
-                        delete dev;
                     }
+                    state->devices.push_back(dev);
                 }
             }
         }
@@ -425,14 +428,55 @@ static void DeviceAdded(void *refCon, io_iterator_t iterator)
 
 // ---------- Persistent device lookup / creation ----------
 
-// Find an existing MIDIDeviceRef for this physical device in CoreMIDI's persistent
+static UInt32 VendorProductOf(const RolandUSBDevice *dev)
+{
+    return ((UInt32)kRolandVendorIDValue << 16) | dev->deviceInfo->productID;
+}
+
+static bool IsBound(const MultiRolandDriverState *state, MIDIDeviceRef candidate)
+{
+    for (auto *dev : state->devices) {
+        if (dev->midiDevice == candidate)
+            return true;
+    }
+    return false;
+}
+
+enum class Match {
+    ModelAndLocation,   // same model on the same USB port
+    Model,              // same model, moved to another port
+    LegacyLocation      // entry without a stored model, same port and port count
+};
+
+// Returns a stored MIDIDevice for this USB device that no other device is using.
+static MIDIDeviceRef FindStoredDevice(MIDIDeviceListRef list, const RolandUSBDevice *dev,
+                                      const MultiRolandDriverState *state, Match match)
+{
+    ItemCount n = MIDIDeviceListGetNumberOfDevices(list);
+    for (ItemCount i = 0; i < n; i++) {
+        MIDIDeviceRef candidate = MIDIDeviceListGetDevice(list, i);
+        if (IsBound(state, candidate))
+            continue;
+
+        SInt32 storedVP = 0, storedLoc = 0;
+        bool hasVP  = MIDIObjectGetIntegerProperty(candidate,
+                          kRolandVendorProductProperty, &storedVP) == noErr;
+        bool hasLoc = MIDIObjectGetIntegerProperty(candidate,
+                          kRolandLocationProperty, &storedLoc) == noErr;
+        bool sameModel = hasVP && (UInt32)storedVP == VendorProductOf(dev);
+        bool sameLoc   = hasLoc && (UInt32)storedLoc == (UInt32)dev->locationID;
+
+        if ((match == Match::ModelAndLocation && sameModel && sameLoc)
+            || (match == Match::Model && sameModel)
+            || (match == Match::LegacyLocation && !hasVP && sameLoc
+                && MIDIDeviceGetNumberOfEntities(candidate) == dev->deviceInfo->numPorts))
+            return candidate;
+    }
+    return 0;
+}
+
+// Find the stored MIDIDevice for this physical device in CoreMIDI's persistent
 // setup database, or create and register a new one.
-//
-// Matching strategy (in order):
-//   1. locationID              — strongest; survives across sessions if port doesn't move
-//   2. VID/PID                 — fallback for first boot after driver reinstall
-//   3. VID/PID                 — orphan adoption; recovers when locationID drifts after
-//                              power-cycle or port change; skips entries in use by another online device
 //
 // Entities (ports) are only created on first registration; subsequent uses
 // re-read them from the persistent MIDIDevice. This is what makes AMS show
@@ -441,63 +485,18 @@ static MIDIDeviceRef FindOrCreateMIDIDevice(MIDIDriverRef driverRef,
                                              RolandUSBDevice *dev,
                                              MultiRolandDriverState *state)
 {
-    UInt32 vendorProduct = ((UInt32)kRolandVendorIDValue << 16)
-                           | dev->deviceInfo->productID;
+    UInt32 vendorProduct = VendorProductOf(dev);
 
     MIDIDeviceRef result = 0;
     MIDIDeviceListRef persistentList = MIDIGetDriverDeviceList(driverRef);
     if (persistentList) {
-        ItemCount n = MIDIDeviceListGetNumberOfDevices(persistentList);
         os_log(sLog, "FindOrCreate: persistent list has %lu device(s) for %{public}s",
-               (unsigned long)n, dev->deviceInfo->name);
+               (unsigned long)MIDIDeviceListGetNumberOfDevices(persistentList),
+               dev->deviceInfo->name);
 
-        // Pass 1: match by locationID
-        for (ItemCount i = 0; i < n && !result; i++) {
-            MIDIDeviceRef candidate = MIDIDeviceListGetDevice(persistentList, i);
-            SInt32 storedLoc = 0;
-            if (MIDIObjectGetIntegerProperty(candidate,
-                    kRolandLocationProperty, &storedLoc) == noErr
-                && (UInt32)storedLoc == (UInt32)dev->locationID)
-                result = candidate;
-        }
-
-        // Pass 2: match by VID/PID for devices without stored locationID
-        for (ItemCount i = 0; i < n && !result; i++) {
-            MIDIDeviceRef candidate = MIDIDeviceListGetDevice(persistentList, i);
-            SInt32 storedVP = 0, storedLoc = 0;
-            bool hasVP  = MIDIObjectGetIntegerProperty(candidate,
-                              kRolandVendorProductProperty, &storedVP) == noErr;
-            bool hasLoc = MIDIObjectGetIntegerProperty(candidate,
-                              kRolandLocationProperty, &storedLoc) == noErr;
-            if (hasVP && (UInt32)storedVP == vendorProduct
-                && (!hasLoc || storedLoc == 0))
-                result = candidate;
-        }
-
-        // Pass 3: adopt orphan by VID/PID when locationID has drifted (power-cycle,
-        // port change). Skip candidates already bound to another online device.
-        if (state) {
-            for (ItemCount i = 0; i < n && !result; i++) {
-                MIDIDeviceRef candidate = MIDIDeviceListGetDevice(persistentList, i);
-                SInt32 storedVP = 0;
-                if (MIDIObjectGetIntegerProperty(candidate,
-                        kRolandVendorProductProperty, &storedVP) != noErr
-                    || (UInt32)storedVP != vendorProduct)
-                    continue;
-
-                bool inUse = false;
-                for (auto *otherDev : state->devices) {
-                    if (otherDev->isOnline && otherDev->midiDevice == candidate) {
-                        inUse = true;
-                        break;
-                    }
-                }
-                if (!inUse) {
-                    result = candidate;
-                    os_log(sLog, "FindOrCreate: adopted orphan ref=%lu for %{public}s (locationID drift)",
-                           (unsigned long)result, dev->deviceInfo->name);
-                }
-            }
+        for (Match match : { Match::ModelAndLocation, Match::Model, Match::LegacyLocation }) {
+            result = FindStoredDevice(persistentList, dev, state, match);
+            if (result) break;
         }
 
         MIDIDeviceListDispose(persistentList);
@@ -621,45 +620,55 @@ static OSStatus DrvStart(MIDIDriverRef self, MIDIDeviceListRef devList)
     //
     // In both cases the algorithm is the same; the difference is who filled devList.
 
+    // Drop device objects left over from an earlier Start/Stop cycle (already
+    // closed by DrvStop), so the scan reflects what is connected now.
+    if (state->mVersion == 2) {
+        for (auto *dev : state->devices)
+            delete dev;
+        state->devices.clear();
+    }
+
     ScanUSBDevices(state, self);  // populate state->devices from USB
 
-    // Mark every persistent device offline initially.
+    // Mark every persistent device offline initially, and clear its routing so
+    // that a switched-off device can never point at another one.
     ItemCount numPersistent = MIDIDeviceListGetNumberOfDevices(devList);
     os_log(sLog, "Start: devList has %lu entry(s)", (unsigned long)numPersistent);
-    for (ItemCount i = 0; i < numPersistent; i++)
-        MIDIObjectSetIntegerProperty(MIDIDeviceListGetDevice(devList, i),
-                                     kMIDIPropertyOffline, 1);
+    for (ItemCount i = 0; i < numPersistent; i++) {
+        MIDIDeviceRef stored = MIDIDeviceListGetDevice(devList, i);
+        MIDIObjectSetIntegerProperty(stored, kMIDIPropertyOffline, 1);
+        for (ItemCount e = 0; e < MIDIDeviceGetNumberOfEntities(stored); e++) {
+            MIDIEntityRef ent = MIDIDeviceGetEntity(stored, e);
+            for (ItemCount d = 0; d < MIDIEntityGetNumberOfDestinations(ent); d++)
+                MIDIEndpointSetRefCons(MIDIEntityGetDestination(ent, d), NULL, NULL);
+        }
+    }
 
     state->portMappings.clear();
 
-    // Track which persistent entries we match to a physical device.
-    std::vector<bool> matched(numPersistent, false);
+    // Must exist before any device is opened: without it no removal notification
+    // is registered, and a power-cycled device is never reopened.
+    state->notifyPort = IONotificationPortCreate(kIOMainPortDefault);
+    if (state->notifyPort) {
+        CFRunLoopAddSource(state->runLoop,
+                           IONotificationPortGetRunLoopSource(state->notifyPort),
+                           kCFRunLoopDefaultMode);
+    }
+
+    // Claim exact matches for all devices first, so that a device that has moved
+    // to another port cannot take the entry belonging to one that has not.
+    for (auto *dev : state->devices)
+        dev->midiDevice = FindStoredDevice(devList, dev, state, Match::ModelAndLocation);
 
     for (auto *dev : state->devices) {
-        // Try to find an existing persistent MIDIDeviceRef for this USB device.
-        MIDIDeviceRef found = 0;
-        ItemCount foundIdx = 0;
-        for (ItemCount i = 0; i < numPersistent && !found; i++) {
-            if (matched[i]) continue;
-            MIDIDeviceRef candidate = MIDIDeviceListGetDevice(devList, i);
-            SInt32 storedLoc = 0;
-            if (MIDIObjectGetIntegerProperty(candidate,
-                    kRolandLocationProperty, &storedLoc) == noErr
-                && (UInt32)storedLoc == (UInt32)dev->locationID) {
-                found = candidate;
-                foundIdx = i;
-            }
-        }
-
-        if (found) {
-            matched[foundIdx] = true;
-            dev->midiDevice = found;
+        if (dev->midiDevice) {
             os_log(sLog, "Start: matched persistent ref=%lu for %{public}s",
-                   (unsigned long)found, dev->deviceInfo->name);
+                   (unsigned long)dev->midiDevice, dev->deviceInfo->name);
         } else {
-            // Brand-new device — create and register with CoreMIDI.
             dev->midiDevice = FindOrCreateMIDIDevice(self, dev, state);
         }
+        MIDIObjectSetIntegerProperty(dev->midiDevice, kRolandLocationProperty,
+                                     (SInt32)dev->locationID);
 
         SetupPortMappings(state, dev);
 
@@ -676,23 +685,29 @@ static OSStatus DrvStart(MIDIDriverRef self, MIDIDeviceListRef devList)
         }
     }
 
-    // Remove unmatched persistent entries (duplicates from earlier debug sessions).
+    // Stored devices that are switched off are kept. Only remove entries without a
+    // stored model, and surplus entries for a model that is connected.
     for (ItemCount i = 0; i < numPersistent; i++) {
-        if (!matched[i]) {
-            MIDIDeviceRef orphan = MIDIDeviceListGetDevice(devList, i);
-            OSStatus err = MIDISetupRemoveDevice(orphan);
+        MIDIDeviceRef stored = MIDIDeviceListGetDevice(devList, i);
+        if (IsBound(state, stored))
+            continue;
+
+        SInt32 storedVP = 0;
+        bool remove = MIDIObjectGetIntegerProperty(stored,
+                          kRolandVendorProductProperty, &storedVP) != noErr;
+        for (auto *dev : state->devices) {
+            if (!remove && (UInt32)storedVP == VendorProductOf(dev))
+                remove = true;
+        }
+        if (remove) {
+            OSStatus err = MIDISetupRemoveDevice(stored);
             os_log(sLog, "Start: removed orphan persistent entry [%lu] err=%d",
                    (unsigned long)i, (int)err);
         }
     }
 
     // Register for USB hotplug notifications.
-    state->notifyPort = IONotificationPortCreate(kIOMainPortDefault);
     if (state->notifyPort) {
-        CFRunLoopSourceRef notifySrc =
-            IONotificationPortGetRunLoopSource(state->notifyPort);
-        CFRunLoopAddSource(state->runLoop, notifySrc, kCFRunLoopDefaultMode);
-
         CFMutableDictionaryRef matchDict = IOServiceMatching("IOUSBHostDevice");
         if (matchDict) {
             IOServiceAddMatchingNotification(
@@ -754,13 +769,10 @@ static OSStatus DrvSend(MIDIDriverRef self, const MIDIPacketList *pktlist,
     const MIDIPacket *pkt = &pktlist->packet[0];
     for (UInt32 i = 0; i < pktlist->numPackets; i++) {
         if (pkt->length > 0) {
+            // Destinations without a route (switched-off devices) are dropped
             if (idx > 0 && idx <= state->portMappings.size()) {
                 auto &pm = state->portMappings[idx - 1];
                 pm.device->SendMIDI(pm.cable, pkt->data, pkt->length);
-            } else {
-                // Fallback: send to all devices on cable 0
-                for (auto *dev : state->devices)
-                    dev->SendMIDI(0, pkt->data, pkt->length);
             }
         }
         pkt = MIDIPacketNext(pkt);
@@ -814,6 +826,6 @@ void *MultiRolandDriverCreate(CFAllocatorRef /*alloc*/, CFUUIDRef typeUUID)
 
     CFPlugInAddInstanceForFactory(state->factoryID);
 
-    os_log(sLog, "MultiRolandDriver v1.5.5 loaded");
+    os_log(sLog, "MultiRolandDriver v1.6.0 loaded");
     return state;
 }
